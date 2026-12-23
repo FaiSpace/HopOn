@@ -1,0 +1,18 @@
+{
+  "projects": {
+    "default": "hopon-b9dd6"
+  },
+  "targets": {
+    "hopon-b9dd6": {
+      "hosting": {
+        "user": [
+          "hopon-b9dd6"
+        ],
+        "admin": [
+          "hopon-admin"
+        ]
+      }
+    }
+  },
+  "etags": {}
+}

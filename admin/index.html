@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HopOn Admin</title>
+<style>
+:root{--g:#0b6b58;--bg:#f2f4f1;--line:#dde3dd;--red:#d33}
+*{box-sizing:border-box}body{margin:0;font:14px system-ui,sans-serif;background:var(--bg);color:#1c2a26}
+h1{margin:0;font-size:22px}h3{margin:22px 0 8px}
+#login{max-width:340px;margin:12vh auto;background:#fff;padding:24px;border-radius:12px}
+#app{display:none}
+nav{width:200px;background:var(--g);color:#fff;padding:16px 10px;position:fixed;inset:0 auto 0 0;overflow:auto}
+nav h2{margin:0 8px 16px}nav a{display:block;padding:10px;border-radius:8px;cursor:pointer}nav a.on,nav a:hover{background:#ffffff2e}
+main{margin-left:200px;padding:20px}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap}
+table{width:100%;border-collapse:collapse;background:#fff;border-radius:10px;overflow:hidden}
+th,td{padding:9px 10px;text-align:left;border-bottom:1px solid var(--line)}th{background:#e8eee8;font-size:12px;text-transform:uppercase}
+.mut{color:#778;text-align:center}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.kpi{background:#fff;border-radius:10px;padding:14px}.kpi b{display:block;font-size:24px;color:var(--g)}
+input,select,button{font:inherit;padding:8px 10px;border:1px solid #bcc7bf;border-radius:8px;background:#fff}
+button{cursor:pointer}button.pri{background:var(--g);color:#fff;border-color:var(--g)}
+button.sm{padding:4px 9px;margin-right:4px}button.red{color:var(--red);border-color:var(--red)}button.ghost{background:none}
+.tag{padding:2px 8px;border-radius:99px;background:#e3efe9;font-size:12px}.tag.x{background:#fbe4e2;color:var(--red)}.tag.p{background:#e8e8e8;color:#666}
+.b2{background:#e3efe9;height:10px;border-radius:5px;min-width:120px}.b2 i{display:block;height:10px;border-radius:5px;background:var(--g)}
+#modal{position:fixed;inset:0;background:#0006;display:none;align-items:center;justify-content:center;padding:12px}
+.box{background:#fff;border-radius:12px;padding:20px;width:380px;max-width:100%;max-height:92vh;overflow:auto}.box h3{margin-top:0}
+.box label{display:block;margin:10px 0;font-size:12px;color:#556}.box input,.box select{width:100%;margin-top:3px}
+.row{display:flex;gap:8px;justify-content:flex-end}.err{color:var(--red);min-height:18px}
+@media(max-width:760px){nav{position:static;width:auto;display:flex;flex-wrap:wrap;gap:4px}nav h2{width:100%}main{margin:0;padding:12px}table{display:block;overflow-x:auto}}
+</style></head>
+<body>
+<div id="login"><h2 style="margin-top:0;color:var(--g)">HopOn Admin</h2>
+<form id="lf"><input id="em" type="email" placeholder="Admin email" style="width:100%;margin-bottom:10px" required>
+<input id="pw" type="password" placeholder="Password" style="width:100%;margin-bottom:10px" required>
+<button class="pri" style="width:100%">Log in</button><p id="lerr" class="err"></p></form></div>
+<div id="app"><nav id="nav"></nav><main id="view"></main></div>
+<div id="modal"></div>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import {getAuth,signInWithEmailAndPassword,signOut,onAuthStateChanged,createUserWithEmailAndPassword} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import {getDatabase,ref,onValue,get,set,update,remove,push,runTransaction} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+
+// 1) Paste your web app settings here (Firebase Console > Project settings > Your apps > Web,
+//    or the `web` section of lib/firebase_options.dart).
+const cfg={apiKey:"AIzaSyAE0beX5hZK7KSfxhvqub-uGlzQ79E5LHY",authDomain:"hopon-b9dd6.firebaseapp.com",
+ databaseURL:"https://hopon-b9dd6-default-rtdb.asia-southeast1.firebasedatabase.app",
+ projectId:"hopon-b9dd6",appId:"1:733728825033:web:f5ac7d80e5d7bd01a57718"};
+
+const app=initializeApp(cfg),auth=getAuth(app),db=getDatabase(app);
+const auth2=getAuth(initializeApp(cfg,'sec')); // second app: creating accounts must not log the admin out
+const $=s=>document.querySelector(s);
+const D={users:{},drivers:{},routes:{},vehicles:{},trips:{},reservations:{},locations:{}};
+const L=o=>Object.entries(o||{}).map(([id,v])=>({id,...v}));
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const rm=n=>'RM '+(+n||0).toFixed(2);
+const ymd=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const day=n=>{const d=new Date();d.setDate(d.getDate()+n);return ymd(d)};
+const start=t=>new Date(`${t.date}T${t.time}:00`);
+const future=t=>t.status==='Scheduled'&&start(t)>new Date();
+const paid=r=>r.status==='Paid'||r.status==='Boarded';
+const live=r=>r.status!=='Cancelled';
+const R={from:day(-30),to:day(30)};
+let tab='overview',started=false;
+
+// ---------- helpers ----------
+const tbl=(h,rows)=>`<table><thead><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.length?rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join(''):`<tr><td colspan="${h.length}" class="mut">Nothing here yet</td></tr>`}</tbody></table>`;
+const btn=(a,id,l,c='')=>`<button class="sm ${c}" data-a="${a}" data-id="${esc(id)}">${l}</button>`;
+const head=(t,a,l)=>`<div class="bar"><h1>${t}</h1>${a?btn(a,'',l,'pri'):''}</div>`;
+const kpi=(v,l)=>`<div class="kpi"><b>${v}</b>${l}</div>`;
+const resOf=id=>L(D.reservations).filter(r=>r.tripId===id&&live(r));
+const cap=p=>+D.vehicles[p]?.capacity||0;
+const dname=id=>D.drivers[id]?.name||id;
+const clash=(t,skip)=>L(D.trips).find(o=>o.id!==skip&&o.status==='Scheduled'&&o.date===t.date&&Math.abs(start(o)-start(t))<45*6e4&&(o.driverId===t.driverId||o.plate===t.plate));
+const needNoFuture=(f,what)=>{const n=L(D.trips).filter(t=>future(t)&&f(t)).length;if(n)throw Error(`${what} is used by ${n} upcoming trip(s). Reassign or cancel them first.`)};
+async function mk(email,pw){const c=await createUserWithEmailAndPassword(auth2,email,pw);await signOut(auth2);return c.user.uid}
+async function cancelRes(r,refund){
+ if(r.status==='Paid'&&refund&&D.users[r.uid]){
+  await runTransaction(ref(db,'users/'+r.uid+'/wallet'),c=>(+c||0)+(+r.fare||0));
+  await set(push(ref(db,'walletTx')),{uid:r.uid,type:'REFUND',amount:+r.fare,resId:r.id,createdAt:Date.now()});
+ }
+ await remove(ref(db,`tripSeats/${r.tripId}/${r.seat}`));
+ await update(ref(db,'reservations/'+r.id),{status:'Cancelled',token:''});
+}
+function form(title,fields,vals,save){
+ const m=$('#modal');
+ m.innerHTML=`<form class="box"><h3>${esc(title)}</h3>${fields.map(f=>`<label>${f.l}${f.t==='select'?`<select name="${f.k}">${f.o.map(o=>`<option value="${esc(o[0])}">${esc(o[1])}</option>`).join('')}</select>`:`<input name="${f.k}" type="${f.t||'text'}"${f.t==='number'?' step="0.01" min="0"':''}${f.opt?'':' required'}>`}</label>`).join('')}<p class="err"></p><div class="row"><button type="button" class="ghost" id="cx">Cancel</button><button class="pri">Save</button></div></form>`;
+ m.style.display='flex';
+ const fm=m.firstElementChild;
+ fields.forEach(f=>{if(vals?.[f.k]!=null)fm.elements[f.k].value=vals[f.k]});
+ $('#cx').onclick=()=>m.style.display='none';
+ fm.onsubmit=async e=>{e.preventDefault();const v=Object.fromEntries(new FormData(fm));try{await save(v);m.style.display='none'}catch(x){fm.querySelector('.err').textContent=x.message}};
+}
+const G=[['Male','Male'],['Female','Female']];
+
+// ---------- views ----------
+const views={
+overview(){
+ const T=L(D.trips).filter(x=>x.status!=='Cancelled'&&x.date>=R.from&&x.date<=R.to);
+ const ids=new Set(T.map(x=>x.id)),RS=L(D.reservations).filter(r=>ids.has(r.tripId)&&paid(r));
+ const rev=RS.reduce((s,r)=>s+(+r.fare||0),0),seats=T.reduce((s,x)=>s+cap(x.plate),0);
+ const agg=k=>{const m={};const g=x=>m[x]??={trips:0,pax:0,rev:0};T.forEach(x=>g(k(x)).trips++);RS.forEach(r=>{const o=g(k(D.trips[r.tripId]));o.pax++;o.rev+=+r.fare||0});return Object.entries(m)};
+ const rows=a=>a.sort((x,y)=>y[1].rev-x[1].rev).map(([k,o])=>[esc(k),o.trips,o.pax,rm(o.rev)]);
+ const bd=agg(x=>x.date).sort((a,b)=>a[0]<b[0]?-1:1),mx=Math.max(1,...bd.map(r=>r[1].rev));
+ return `<div class="bar"><h1>Revenue overview</h1><span>Trip dates from <input type="date" id="rf" value="${R.from}"> to <input type="date" id="rt" value="${R.to}"></span></div>
+ <div class="cards">${kpi(rm(rev),'Total income (paid seats)')}${kpi(RS.length,'Customers')}${kpi(T.length,'Trips')}${kpi(seats?Math.round(RS.length/seats*100)+'%':'-','Seats filled')}</div>
+ <h3>Income by route</h3>${tbl(['Route','Trips','Customers','Income'],rows(agg(x=>x.from+' → '+x.to)))}
+ <h3>Income by driver</h3>${tbl(['Driver','Trips','Customers','Income'],rows(agg(x=>dname(x.driverId))))}
+ <h3>Income by date</h3>${tbl(['Date','Trips','Customers','Income',''],bd.map(([k,o])=>[k,o.trips,o.pax,rm(o.rev),`<div class="b2"><i style="width:${o.rev/mx*100}%"></i></div>`]))}`;
+},
+trips(){
+ const all=L(D.trips).filter(t=>t.date),up=all.filter(t=>start(t)>=new Date()).sort((a,b)=>start(a)-start(b)),past=all.filter(t=>start(t)<new Date()).sort((a,b)=>start(b)-start(a));
+ return head('Trips & scheduling','addTrip','+ Schedule trip')+tbl(['Date','Time','Route','Fare','Vehicle','Driver','Seats','Status',''],[...up,...past].map(t=>{
+  const st=t.status==='Cancelled'?'<span class="tag x">Cancelled</span>':start(t)<new Date()?'<span class="tag p">Past</span>':'<span class="tag">Upcoming</span>';
+  const car=D.vehicles[t.plate];
+  return [t.date,t.time,esc(t.from+' → '+t.to),rm(t.fare),esc(t.plate+(car?' · '+car.model:'')),esc(dname(t.driverId)),`${resOf(t.id).length}/${cap(t.plate)}`,st,
+   (future(t)?btn('editTrip',t.id,'Edit')+btn('cancelTrip',t.id,'Cancel & refund','red'):'')+(!resOf(t.id).length?btn('delTrip',t.id,'Delete','red'):'')];
+ }));
+},
+routes(){
+ return head('Routes & fares','addRoute','+ Add route')+tbl(['From','To','Fare','Upcoming trips',''],L(D.routes).map(r=>[esc(r.from),esc(r.to),rm(r.fare),L(D.trips).filter(t=>t.routeId===r.id&&future(t)).length,btn('editRoute',r.id,'Edit fare')+btn('delRoute',r.id,'Delete','red')]));
+},
+vehicles(){
+ return head('Vehicles','addVehicle','+ Add vehicle')+tbl(['Plate','Model','Passenger seats','Status','Upcoming trips',''],L(D.vehicles).map(v=>[esc(v.id),esc(v.model),v.capacity,`<span class="tag ${v.status==='Active'?'':'x'}">${esc(v.status)}</span>`,L(D.trips).filter(t=>t.plate===v.id&&future(t)).length,btn('editVehicle',v.id,'Edit')+btn('delVehicle',v.id,'Delete','red')]));
+},
+drivers(){
+ return head('Drivers','addDriver','+ Add driver')+tbl(['Login ID','Name','Phone','Status','Upcoming trips',''],L(D.drivers).map(d=>[esc(d.id+'@hopon.my'),esc(d.name),esc(d.phone),`<span class="tag ${d.status==='Active'?'':'x'}">${esc(d.status)}</span>`,L(D.trips).filter(t=>t.driverId===d.id&&future(t)).length,btn('editDriver',d.id,'Edit')+btn('delDriver',d.id,'Delete','red')]));
+},
+users(){
+ return head('Passengers','addUser','+ Add passenger')+tbl(['Name','Email','Gender','Wallet','Active bookings',''],L(D.users).filter(u=>u.role==='passenger').sort((a,b)=>String(a.name).localeCompare(b.name)).map(u=>[esc(u.name),esc(u.email),esc(u.gender||'-'),rm(u.wallet),L(D.reservations).filter(r=>r.uid===u.id&&live(r)).length,btn('editUser',u.id,'Edit')+btn('delUser',u.id,'Delete','red')]));
+}};
+const tabs={overview:'Overview',trips:'Trips',routes:'Routes & Fares',vehicles:'Vehicles',drivers:'Drivers',users:'Passengers'};
+function draw(){
+ $('#nav').innerHTML='<h2>HopOn Admin</h2>'+Object.entries(tabs).map(([k,v])=>`<a data-tab="${k}" class="${k===tab?'on':''}">${v}</a>`).join('')+'<a data-tab="out">Log out</a>';
+ $('#view').innerHTML=views[tab]();
+}
+
+// ---------- actions ----------
+const A={
+addTrip(){
+ const routes=L(D.routes),cars=L(D.vehicles).filter(v=>v.status==='Active'),drs=L(D.drivers).filter(d=>d.status==='Active');
+ if(!routes.length||!cars.length||!drs.length)return alert('Add at least one route, one active vehicle and one active driver first.');
+ form('Schedule trip',[{k:'routeId',l:'Route',t:'select',o:routes.map(r=>[r.id,`${r.from} → ${r.to} (${rm(r.fare)})`])},{k:'date',l:'Date',t:'date'},{k:'time',l:'Departure time',t:'time'},
+  {k:'plate',l:'Vehicle',t:'select',o:cars.map(v=>[v.id,`${v.id} – ${v.model} (${v.capacity} seats)`])},{k:'driverId',l:'Driver',t:'select',o:drs.map(d=>[d.id,`${d.name} (${d.id})`])}],{},async v=>{
+  const r=D.routes[v.routeId],t={routeId:v.routeId,from:r.from,to:r.to,fare:+r.fare,date:v.date,time:v.time,plate:v.plate,driverId:v.driverId,status:'Scheduled'};
+  if(start(t)<=new Date())throw Error('The trip must be in the future');
+  const c=clash(t);if(c)throw Error(`${c.driverId===t.driverId?'That driver':'That vehicle'} already has a trip at ${c.time} (trips need a 45 minute gap)`);
+  await set(push(ref(db,'trips')),t);
+ });
+},
+editTrip(id){
+ const t=D.trips[id],cars=L(D.vehicles).filter(v=>v.status==='Active'||v.id===t.plate),drs=L(D.drivers).filter(d=>d.status==='Active'||d.id===t.driverId);
+ form(`Edit trip: ${t.from} → ${t.to}`,[{k:'date',l:'Date',t:'date'},{k:'time',l:'Departure time',t:'time'},{k:'plate',l:'Vehicle',t:'select',o:cars.map(v=>[v.id,`${v.id} – ${v.model} (${v.capacity} seats)`])},{k:'driverId',l:'Driver',t:'select',o:drs.map(d=>[d.id,`${d.name} (${d.id})`])}],t,async v=>{
+  const n={...t,...v,id};if(start(n)<=new Date())throw Error('The trip must be in the future');
+  const rs=resOf(id),top=Math.max(0,...rs.map(r=>+r.seat));if(cap(v.plate)<top)throw Error(`Seat ${top} is already booked, so this vehicle is too small`);
+  const c=clash(n,id);if(c)throw Error(`${c.driverId===n.driverId?'That driver':'That vehicle'} already has a trip at ${c.time}`);
+  const p={};['date','time','plate','driverId'].forEach(k=>p[`trips/${id}/${k}`]=v[k]);
+  rs.forEach(r=>{p[`reservations/${r.id}/date`]=v.date;p[`reservations/${r.id}/time`]=v.time});
+  await update(ref(db),p);
+ });
+},
+async cancelTrip(id){
+ const t=D.trips[id],rs=resOf(id).filter(r=>r.status!=='Boarded');
+ if(!confirm(`Cancel this trip? ${rs.length} booking(s) will be cancelled and paid fares refunded to wallets.`))return;
+ await update(ref(db,'trips/'+id),{status:'Cancelled'});for(const r of rs)await cancelRes(r,true);
+},
+async delTrip(id){if(confirm('Delete this trip record?'))await remove(ref(db,'trips/'+id))},
+
+addRoute(){
+ const locs=L(D.locations).map(l=>[l.name,l.name]);if(locs.length<2)return alert('Add at least 2 locations (database node "locations") first.');
+ form('Add route',[{k:'from',l:'From',t:'select',o:locs},{k:'to',l:'To',t:'select',o:locs},{k:'fare',l:'Fare (RM)',t:'number'}],{to:locs[1][0]},async v=>{
+  if(v.from===v.to)throw Error('From and To must be different');
+  if(L(D.routes).some(r=>r.from===v.from&&r.to===v.to))throw Error('This route already exists');
+  await set(push(ref(db,'routes')),{from:v.from,to:v.to,fare:+v.fare});
+ });
+},
+editRoute(id){
+ const r=D.routes[id];
+ form(`Set fare: ${r.from} → ${r.to}`,[{k:'fare',l:'Fare (RM)',t:'number'}],r,async v=>{
+  const p={[`routes/${id}/fare`]:+v.fare},ups=L(D.trips).filter(t=>t.routeId===id&&future(t));
+  if(ups.length&&confirm(`Also apply RM ${(+v.fare).toFixed(2)} to ${ups.length} upcoming trip(s)? Existing bookings keep the fare they paid.`))ups.forEach(t=>p[`trips/${t.id}/fare`]=+v.fare);
+  await update(ref(db),p);
+ });
+},
+async delRoute(id){needNoFuture(t=>t.routeId===id,'This route');if(confirm('Delete this route?'))await remove(ref(db,'routes/'+id))},
+
+addVehicle(){
+ form('Add vehicle',[{k:'plate',l:'Plate number',t:'text'},{k:'model',l:'Model',t:'text'},{k:'capacity',l:'Passenger seats (excluding driver)',t:'select',o:[[4,'4'],[5,'5']]},{k:'status',l:'Status',t:'select',o:[['Active','Active'],['Maintenance','Maintenance']]}],{},async v=>{
+  const k=v.plate.trim().toUpperCase();if(D.vehicles[k])throw Error('This plate already exists');
+  await set(ref(db,'vehicles/'+k),{model:v.model.trim(),capacity:+v.capacity,status:v.status});
+ });
+},
+editVehicle(id){
+ const v0=D.vehicles[id];
+ form('Edit '+id,[{k:'model',l:'Model',t:'text'},{k:'capacity',l:'Passenger seats',t:'select',o:[[4,'4'],[5,'5']]},{k:'status',l:'Status',t:'select',o:[['Active','Active'],['Maintenance','Maintenance']]}],v0,async v=>{
+  const top=Math.max(0,...L(D.trips).filter(t=>t.plate===id&&future(t)).flatMap(t=>resOf(t.id).map(r=>+r.seat)));
+  if(+v.capacity<top)throw Error(`Seat ${top} is already booked on an upcoming trip`);
+  await update(ref(db,'vehicles/'+id),{model:v.model.trim(),capacity:+v.capacity,status:v.status});
+ });
+},
+async delVehicle(id){needNoFuture(t=>t.plate===id,'This vehicle');if(confirm('Delete vehicle '+id+'?'))await remove(ref(db,'vehicles/'+id))},
+
+addDriver(){
+ form('Add driver',[{k:'did',l:'Driver ID (logs in as ID@hopon.my)',t:'text'},{k:'name',l:'Full name',t:'text'},{k:'phone',l:'Phone',t:'text',opt:1},{k:'pw',l:'Password (min 6 characters)',t:'password'},{k:'status',l:'Status',t:'select',o:[['Active','Active'],['Inactive','Inactive']]}],{},async v=>{
+  const id=v.did.trim().toLowerCase();if(!/^[a-z0-9]+$/.test(id))throw Error('Driver ID: letters and numbers only');
+  if(D.drivers[id])throw Error('This driver ID already exists');
+  const uid=await mk(id+'@hopon.my',v.pw);
+  await set(ref(db,'drivers/'+id),{name:v.name.trim(),phone:v.phone,status:v.status,uid});
+  await set(ref(db,'users/'+uid),{name:v.name.trim(),email:id+'@hopon.my',role:'driver',wallet:0});
+ });
+},
+editDriver(id){
+ form('Edit driver '+id,[{k:'name',l:'Full name',t:'text'},{k:'phone',l:'Phone',t:'text',opt:1},{k:'status',l:'Status (Inactive drivers cannot log in)',t:'select',o:[['Active','Active'],['Inactive','Inactive']]}],D.drivers[id],async v=>{
+  await update(ref(db,'drivers/'+id),{name:v.name.trim(),phone:v.phone,status:v.status});
+  const uid=D.drivers[id].uid;if(uid)await update(ref(db,'users/'+uid),{name:v.name.trim()});
+ });
+},
+async delDriver(id){
+ needNoFuture(t=>t.driverId===id,'This driver');
+ if(!confirm(`Delete driver ${id}? They will no longer be able to log in.`))return;
+ const uid=D.drivers[id].uid;await remove(ref(db,'drivers/'+id));if(uid)await remove(ref(db,'users/'+uid));
+},
+
+addUser(){
+ form('Add passenger',[{k:'name',l:'Name',t:'text'},{k:'email',l:'Email',t:'email'},{k:'pw',l:'Password (min 6 characters)',t:'password'},{k:'gender',l:'Gender',t:'select',o:G},{k:'wallet',l:'Starting wallet (RM)',t:'number'}],{wallet:0},async v=>{
+  const uid=await mk(v.email.trim(),v.pw);
+  await set(ref(db,'users/'+uid),{name:v.name.trim(),email:v.email.trim(),role:'passenger',gender:v.gender,wallet:+v.wallet||0});
+ });
+},
+editUser(id){
+ form('Edit passenger',[{k:'name',l:'Name',t:'text'},{k:'gender',l:'Gender',t:'select',o:G},{k:'wallet',l:'Wallet balance (RM)',t:'number'}],D.users[id],async v=>{
+  await update(ref(db,'users/'+id),{name:v.name.trim(),gender:v.gender,wallet:+v.wallet||0});
+ });
+},
+async delUser(id){
+ const rs=L(D.reservations).filter(r=>r.uid===id&&(r.status==='Pending'||r.status==='Paid')&&D.trips[r.tripId]&&future(D.trips[r.tripId]));
+ if(!confirm(`Delete ${D.users[id].name}? ${rs.length} upcoming booking(s) will be cancelled and their seats freed. The passenger will no longer be able to log in.`))return;
+ for(const r of rs)await cancelRes(r,false);
+ await remove(ref(db,'users/'+id));
+}};
+
+// ---------- wiring ----------
+document.addEventListener('click',async e=>{
+ const t=e.target.closest('[data-tab]');
+ if(t){if(t.dataset.tab==='out')return signOut(auth);tab=t.dataset.tab;return draw()}
+ const b=e.target.closest('[data-a]');
+ if(b){try{await A[b.dataset.a](b.dataset.id||undefined)}catch(x){alert(x.message)}}
+});
+document.addEventListener('change',e=>{if(e.target.id==='rf'||e.target.id==='rt'){R.from=$('#rf').value||R.from;R.to=$('#rt').value||R.to;draw()}});
+$('#lf').onsubmit=async e=>{e.preventDefault();$('#lerr').textContent='';try{await signInWithEmailAndPassword(auth,$('#em').value,$('#pw').value)}catch(x){$('#lerr').textContent=x.message}};
+onAuthStateChanged(auth,async u=>{
+ if(!u){$('#login').style.display='block';$('#app').style.display='none';return}
+ try{
+  const s=await get(ref(db,'users/'+u.uid));
+  if(!s.exists()&&u.email==='admin@hopon.my')await set(ref(db,'users/'+u.uid),{name:'Admin',email:u.email,role:'admin',wallet:0});
+  else if(s.val()?.role!=='admin'){await signOut(auth);$('#lerr').textContent='This account is not an admin.';return}
+ }catch(x){await signOut(auth);$('#lerr').textContent=x.message;return}
+ $('#login').style.display='none';$('#app').style.display='block';
+ if(!started){started=true;Object.keys(D).forEach(k=>onValue(ref(db,k),s=>{D[k]=s.val()||{};draw()},e=>console.warn(k,e.message)))}
+ draw();
+});
+</script></body></html>

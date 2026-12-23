@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "733728825033",
+    "firebase_url": "https://hopon-b9dd6-default-rtdb.asia-southeast1.firebasedatabase.app",
+    "project_id": "hopon-b9dd6",
+    "storage_bucket": "hopon-b9dd6.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:733728825033:android:b2fbb404b08718e7a57718",
+        "android_client_info": {
+          "package_name": "my.hopon.hopon"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBbi_LGx2oIcP-Jn4TKGEHp5hJgsbQnVc8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
