@@ -49,13 +49,28 @@ class _PassScreenState extends State<PassScreen> {
               if (status == 'Paid' && secret.isNotEmpty) ..._qr(widget.resId, secret)
               else
                 Center(
-                  child: Text(
-                    status == 'Boarded'
-                        ? 'This pass has already been used'
-                        : status == 'Pending'
-                            ? 'Payment not confirmed yet'
-                            : 'Booking $status',
-                    style: const TextStyle(fontSize: 18),
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: status == 'Missed' ? const Color(0xFFFBE4E2) : Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: status == 'Missed' ? const Color(0xFFD32F2F) : Colors.black12),
+                    ),
+                    child: Text(
+                      status == 'Boarded'
+                          ? 'This pass has already been used'
+                          : status == 'Missed'
+                              ? 'Car has already departed.\nThis pass is expired and cannot be used.'
+                              : status == 'Pending'
+                                  ? 'Payment not confirmed yet'
+                                  : 'Booking $status',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: status == 'Missed' ? FontWeight.bold : FontWeight.normal,
+                        color: status == 'Missed' ? const Color(0xFFD32F2F) : Colors.black87,
+                      ),
+                    ),
                   ),
                 ),
             ]);

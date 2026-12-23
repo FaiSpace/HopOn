@@ -15,7 +15,7 @@ class DriverHome extends StatelessWidget {
   const DriverHome({super.key});
 
   /// Today's trips in order, with the free gaps between them (good for lunch).
-  List<Widget> _schedule(List<Map<String, dynamic>> day) {
+  dynamic _schedule(dynamic day) {
     final out = <Widget>[];
     for (var i = 0; i < day.length; i++) {
       final s = tripStart(day[i]);
@@ -41,8 +41,9 @@ class DriverHome extends StatelessWidget {
     return out;
   }
 
-  Widget _tile(BuildContext context, Map<String, dynamic> t, Map<String, Map<String, dynamic>> cars) {
-    final past = isPast(t);
+  Widget _tile(BuildContext context, dynamic t, dynamic cars) {
+    final departed = t['status'] == 'Departed';
+    final past = departed || isPast(t);
     final car = cars[t['plate']];
     return Opacity(
       opacity: past ? 0.6 : 1,
@@ -50,7 +51,8 @@ class DriverHome extends StatelessWidget {
         color: Colors.white,
         child: ListTile(
           title: Text('${dateLabel(t)} ${t['time']}   ${t['from']} → ${t['to']}'),
-          subtitle: Text('${car?['model'] ?? ''} • ${t['plate']}${past ? '  •  Past, view only' : ''}'),
+          subtitle: Text(
+              '${car?['model'] ?? ''} • ${t['plate']}${departed ? '  •  Departed' : (past ? '  •  Past, view only' : '')}'),
           trailing: const Icon(Icons.chevron_right),
           onTap: () =>
               Navigator.push(context, MaterialPageRoute(builder: (_) => ManifestScreen(trip: t, car: car))),
@@ -77,17 +79,20 @@ class DriverHome extends StatelessWidget {
                 }
                 final cars = {for (final v in Api.rows(vs.data!.snapshot)) v['id'] as String: v};
                 final mine = Api.rows(ts.data!.snapshot)
-                    .where((t) => t['driverId'] == Api.driverId && t['status'] == 'Scheduled' && t['date'] != null)
+                    .where((t) =>
+                        t['driverId'] == Api.driverId &&
+                        (t['status'] == 'Scheduled' || t['status'] == 'Departed') &&
+                        t['date'] != null)
                     .toList()
                   ..sort((a, b) => tripStart(a).compareTo(tripStart(b)));
                 final ids = mine.map((t) => t['id']).toSet();
                 final sold = Api.rows(rs.data!.snapshot)
                     .where((r) => ids.contains(r['tripId']) && (r['status'] == 'Paid' || r['status'] == 'Boarded'))
                     .toList();
-                double sum(Iterable<Map<String, dynamic>> l) =>
-                    l.fold<double>(0, (s, r) => s + ((r['fare'] ?? 0) as num).toDouble());
+                double sum(dynamic l) =>
+                    l.fold<double>(0.0, (s, r) => s + ((r['fare'] ?? 0) as num).toDouble());
                 final now = DateTime.now();
-                bool isToday(Map t) {
+                bool isToday(dynamic t) {
                   final d = tripStart(t);
                   return d.year == now.year && d.month == now.month && d.day == now.day;
                 }
@@ -95,8 +100,8 @@ class DriverHome extends StatelessWidget {
                 final todayTrips = mine.where(isToday).toList();
                 final todayIds = todayTrips.map((t) => t['id']).toSet();
                 final todaySold = sold.where((r) => todayIds.contains(r['tripId'])).toList();
-                final upcoming = mine.where((t) => !isPast(t)).toList();
-                final past = mine.where(isPast).toList().reversed.toList();
+                final upcoming = mine.where((t) => t['status'] != 'Departed' && !isPast(t)).toList();
+                final past = mine.where((t) => t['status'] == 'Departed' || isPast(t)).toList().reversed.toList();
                 final next = upcoming.isEmpty ? null : upcoming.first;
                 final nextCar = next == null ? null : cars['${next['plate']}'];
 
@@ -150,8 +155,8 @@ class DriverHome extends StatelessWidget {
 }
 
 class ManifestScreen extends StatefulWidget {
-  final Map<String, dynamic> trip;
-  final Map<String, dynamic>? car;
+  final dynamic trip;
+  final dynamic car;
   const ManifestScreen({super.key, required this.trip, this.car});
   @override
   State<ManifestScreen> createState() => _ManifestScreenState();
@@ -161,8 +166,10 @@ class _ManifestScreenState extends State<ManifestScreen> {
   final code = TextEditingController();
   String msg = '';
   bool ok = false;
+  bool departing = false;
+  late bool departed = widget.trip['status'] == 'Departed';
 
-  Future<void> verify(String value) async {
+  Future verify(String value) async {
     final (good, text) = await Api.verify(widget.trip, value);
     if (!mounted) return;
     setState(() {
@@ -172,22 +179,70 @@ class _ManifestScreenState extends State<ManifestScreen> {
     if (good) code.clear();
   }
 
-  Future<void> scan() async {
+  Future scan() async {
     final value = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const ScanScreen()));
     if (value != null) await verify(value);
+  }
+
+  Future markDeparted(dynamic list) async {
+    final unboarded = list.where((r) => r['status'] == 'Paid' || r['status'] == 'Pending').toList();
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dc) => AlertDialog(
+        title: const Text('Mark trip as departed?'),
+        content: Text(
+          unboarded.isEmpty
+              ? 'This will close boarding and move the trip to Past trips.'
+              : '${unboarded.length} passenger(s) have not boarded yet. Marking departed will disable their QR passes immediately and mark them as Missed.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dc, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: _red),
+            onPressed: () => Navigator.pop(dc, true),
+            child: const Text('Departed'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+
+    setState(() => departing = true);
+    try {
+      final tid = widget.trip['id'];
+      await Api.ref('trips/$tid').update({'status': 'Departed'});
+      for (final r in unboarded) {
+        final rid = r['id'];
+        await Api.ref('reservations/$rid').update({'status': 'Missed', 'token': ''});
+      }
+      if (!mounted) return;
+      setState(() {
+        departed = true;
+        departing = false;
+        ok = true;
+        msg = 'Trip marked as Departed. Boarding is now closed.';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        departing = false;
+        ok = false;
+        msg = 'Error: $e';
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final t = widget.trip;
-    final past = isPast(t);
+    final past = departed || isPast(t);
     final cap = (widget.car?['capacity'] as num?)?.toInt() ?? 4;
     return Scaffold(
       appBar: AppBar(title: Text('${t['from']} → ${t['to']}')),
       body: StreamBuilder(
         stream: Api.manifest(t['id']),
         builder: (c, s) {
-          final list = (s.hasData ? Api.rows(s.data!.snapshot) : <Map<String, dynamic>>[])
+          final list = (s.hasData ? Api.rows(s.data!.snapshot) : [])
               .where((r) => r['status'] != 'Cancelled')
               .toList()
             ..sort((a, b) => ((a['seat'] ?? 0) as num).compareTo((b['seat'] ?? 0) as num));
@@ -206,8 +261,16 @@ class _ManifestScreenState extends State<ManifestScreen> {
               Container(
                 padding: const EdgeInsets.all(12),
                 margin: const EdgeInsets.only(bottom: 8),
-                color: const Color(0xFFECEFF1),
-                child: const Text('Past trip: view only. Boarding is closed.'),
+                color: departed ? const Color(0xFFFBE4E2) : const Color(0xFFECEFF1),
+                child: Text(
+                  departed
+                      ? 'Car has departed. Boarding is closed and unboarded QR passes are disabled.'
+                      : 'Past trip: view only. Boarding is closed.',
+                  style: TextStyle(
+                    color: departed ? _red : Colors.black87,
+                    fontWeight: departed ? FontWeight.bold : FontWeight.normal,
+                  ),
+                ),
               ),
             Text('Boarded $boarded of ${list.length} booked',
                 style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
@@ -221,6 +284,7 @@ class _ManifestScreenState extends State<ManifestScreen> {
                 final name = '${r['name'] ?? ''}'.split(' ').first;
                 final g = '${r['gender'] ?? ''}';
                 if (st == 'Boarded') return SeatView(color: _red, textColor: Colors.white, title: name, sub: g);
+                if (st == 'Missed') return SeatView(color: Colors.black38, textColor: Colors.white, title: name, sub: 'Missed');
                 if (st == 'Paid') return SeatView(color: _paid, textColor: Colors.white, title: name, sub: g);
                 return SeatView(color: _held, title: name, sub: g);
               },
@@ -237,18 +301,38 @@ class _ManifestScreenState extends State<ManifestScreen> {
                   leading: CircleAvatar(child: Text('${r['seat']}')),
                   title: Text('${r['name']}'),
                   subtitle: Text('${r['gender'] ?? '-'}  •  ${r['status']}'),
-                  trailing: r['status'] == 'Boarded' ? const Icon(Icons.check_circle, color: _red) : null,
+                  trailing: r['status'] == 'Boarded'
+                      ? const Icon(Icons.check_circle, color: _red)
+                      : r['status'] == 'Missed'
+                          ? const Text('PAST', style: TextStyle(color: _red, fontWeight: FontWeight.bold, fontSize: 12))
+                          : null,
                 ),
               ),
             if (!past) ...[
               const SizedBox(height: 12),
               Row(children: [
-                Expanded(child: TextField(controller: code, keyboardType: TextInputType.number, decoration: deco('Pass code', hint: '6 digits'))),
+                Expanded(
+                  child: TextField(
+                    controller: code,
+                    keyboardType: TextInputType.number,
+                    decoration: deco('Pass code', hint: '6 digits'),
+                  ),
+                ),
                 const SizedBox(width: 8),
-                SizedBox(width: 110, child: FilledButton(onPressed: () => verify(code.text), child: const Text('Verify'))),
+                SizedBox(
+                  width: 110,
+                  child: FilledButton(onPressed: () => verify(code.text), child: const Text('Verify')),
+                ),
               ]),
               const SizedBox(height: 8),
               FilledButton(onPressed: scan, child: const Text('Scan QR pass')),
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: _red, minimumSize: const Size.fromHeight(48)),
+                icon: const Icon(Icons.departure_board),
+                onPressed: departing ? null : () => markDeparted(list),
+                label: Text(departing ? 'Updating...' : 'Car has departed'),
+              ),
               if (msg.isNotEmpty)
                 Container(
                   margin: const EdgeInsets.only(top: 12),

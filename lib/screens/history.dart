@@ -11,18 +11,22 @@ class HistoryScreen extends StatelessWidget {
 
   bool _isPastBooking(Map<String, dynamic> r) {
     final st = r['status'];
-    if (st == 'Boarded' || st == 'Cancelled') return true;
+    if (st == 'Boarded' || st == 'Cancelled' || st == 'Missed') return true;
     return isPast(r);
   }
 
   Widget _tile(BuildContext context, Map<String, dynamic> r, {required bool past}) {
     final st = '${r['status'] ?? ''}';
     final isBoarded = st == 'Boarded';
-    final isCancelledOrMissed = st == 'Cancelled' || (past && !isBoarded);
-    final statusLabel = (past && st == 'Paid') ? 'Missed (Not boarded)' : st;
+    final isMissedOrCancelled = st == 'Cancelled' || st == 'Missed' || (past && !isBoarded);
+    final statusLabel = isBoarded
+        ? 'Boarded'
+        : isMissedOrCancelled
+            ? (st == 'Cancelled' ? 'Cancelled' : 'Past (Missed)')
+            : st;
     final statusColor = isBoarded
         ? const Color(0xFF2E7D32) // green
-        : isCancelledOrMissed
+        : isMissedOrCancelled
             ? const Color(0xFFD32F2F) // red
             : (st == 'Paid' ? kGreen : const Color(0xFFEF6C00));
 
@@ -42,12 +46,21 @@ class HistoryScreen extends StatelessWidget {
             ],
           ),
         ),
-        trailing: const Icon(Icons.chevron_right),
+        trailing: isMissedOrCancelled && st != 'Cancelled'
+            ? Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFBE4E2),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: const Text('Past', style: TextStyle(color: Color(0xFFD32F2F), fontSize: 11, fontWeight: FontWeight.bold)),
+              )
+            : const Icon(Icons.chevron_right),
         onTap: () {
           final id = r['id'] as String;
           if (st == 'Pending') {
             Navigator.push(context, MaterialPageRoute(builder: (_) => WalletScreen(resId: id)));
-          } else if (st == 'Paid' || st == 'Boarded') {
+          } else if (st == 'Paid' || st == 'Boarded' || st == 'Missed') {
             Navigator.push(context, MaterialPageRoute(builder: (_) => PassScreen(resId: id)));
           }
         },
