@@ -24,7 +24,8 @@ class TripsScreen extends StatelessWidget {
       ),
       child: ListTile(
         enabled: !past && !full,
-        title: Text('${dateLabel(t)} ${t['time']}   ${t['from']} → ${t['to']}'),
+        title: Text('${t['time']}   ${t['from']} → ${t['to']}',
+            style: const TextStyle(fontWeight: FontWeight.w600)),
         subtitle: Text(past
             ? 'Departed'
             : full
@@ -44,6 +45,25 @@ class TripsScreen extends StatelessWidget {
       ),
     );
   }
+
+  Widget _dateHeader(String label, bool isFirst) => Padding(
+        padding: EdgeInsets.only(top: isFirst ? 8 : 16, bottom: 6),
+        child: Row(children: [
+          Expanded(child: Divider(thickness: 1.2, color: kGreen.withValues(alpha: 0.35))),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              decoration: BoxDecoration(
+                color: kGreen.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(99),
+              ),
+              child: Text(label, style: const TextStyle(color: kGreen, fontWeight: FontWeight.bold, fontSize: 13)),
+            ),
+          ),
+          Expanded(child: Divider(thickness: 1.2, color: kGreen.withValues(alpha: 0.35))),
+        ]),
+      );
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -73,10 +93,21 @@ class TripsScreen extends StatelessWidget {
                     .toList()
                   ..sort((a, b) => tripStart(a).compareTo(tripStart(b)));
                 if (trips.isEmpty) return const Center(child: Text('No trips available'));
-                return ListView(padding: const EdgeInsets.all(12), children: [
+
+                final items = <Widget>[
                   const Padding(padding: EdgeInsets.all(4), child: Text('Tap a trip to choose your seat')),
-                  for (final t in trips) _tile(context, t, caps[t['plate']] ?? 4, taken[t['id']] ?? 0),
-                ]);
+                ];
+                String? lastDate;
+                for (final t in trips) {
+                  final dKey = '${t['date']}';
+                  if (dKey != lastDate) {
+                    items.add(_dateHeader('${dateLabel(t)} ($dKey)', lastDate == null));
+                    lastDate = dKey;
+                  }
+                  items.add(_tile(context, t, caps[t['plate']] ?? 4, taken[t['id']] ?? 0));
+                }
+
+                return ListView(padding: const EdgeInsets.all(12), children: items);
               },
             ),
           ),
@@ -120,43 +151,66 @@ class _SeatsScreenState extends State<SeatsScreen> {
           if (!cap.hasData) return const Center(child: CircularProgressIndicator());
           return StreamBuilder(
             stream: Api.seatsStream(t['id']),
-            builder: (c, s) {
-              final taken = <String>{
-                if (s.hasData) for (final x in s.data!.snapshot.children) x.key!,
-              };
-              if (chosen != null && taken.contains('$chosen')) chosen = null;
-              return ListView(padding: const EdgeInsets.all(16), children: [
-                Text('${dateLabel(t)} ${t['time']}  •  ${rm(t['fare'] as num)}', textAlign: TextAlign.center),
-                const SizedBox(height: 12),
-                const Text('Tap a seat to choose it',
-                    textAlign: TextAlign.center, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 12),
-                SeatMap(
-                  capacity: cap.data!,
-                  onTap: (n) {
-                    if (!taken.contains('$n')) setState(() => chosen = n);
-                  },
-                  seatOf: (n) {
-                    if (taken.contains('$n')) {
-                      return const SeatView(color: Color(0xFFBDBDBD), title: 'Taken');
+            builder: (c, s) => StreamBuilder(
+              stream: Api.manifest(t['id']),
+              builder: (c, ms) {
+                final taken = <String>{
+                  if (s.hasData) for (final x in s.data!.snapshot.children) x.key!,
+                };
+                final genderBySeat = <String, String>{};
+                if (ms.hasData) {
+                  for (final r in Api.rows(ms.data!.snapshot)) {
+                    if (r['status'] != 'Cancelled') {
+                      genderBySeat['${r['seat']}'] = '${r['gender'] ?? ''}';
                     }
-                    if (chosen == n) {
-                      return const SeatView(color: kGreen, textColor: Colors.white, title: 'Your pick', border: kGreen);
-                    }
-                    return const SeatView(color: Colors.white, title: 'Free', border: kGreen);
-                  },
-                ),
-                const SizedBox(height: 12),
-                const Legend([(Colors.white, 'Free'), (kGreen, 'Your pick'), (Color(0xFFBDBDBD), 'Taken')]),
-                const SizedBox(height: 16),
-                Text(chosen == null ? 'No seat chosen' : 'Seat $chosen selected', textAlign: TextAlign.center),
-                const SizedBox(height: 12),
-                FilledButton(
-                  onPressed: chosen == null || busy ? null : reserve,
-                  child: Text(busy ? 'Reserving...' : 'Reserve seat'),
-                ),
-              ]);
-            },
+                  }
+                }
+                if (chosen != null && taken.contains('$chosen')) chosen = null;
+                return ListView(padding: const EdgeInsets.all(16), children: [
+                  Text('${dateLabel(t)} ${t['time']}  •  ${rm(t['fare'] as num)}', textAlign: TextAlign.center),
+                  const SizedBox(height: 12),
+                  const Text('Tap a seat to choose it',
+                      textAlign: TextAlign.center, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 12),
+                  SeatMap(
+                    capacity: cap.data!,
+                    onTap: (n) {
+                      if (!taken.contains('$n')) setState(() => chosen = n);
+                    },
+                    seatOf: (n) {
+                      if (taken.contains('$n')) {
+                        final g = genderBySeat['$n'] ?? '';
+                        if (g == 'Male') {
+                          return const SeatView(color: Color(0xFF1E88E5), textColor: Colors.white, title: 'Taken', sub: 'Male');
+                        }
+                        if (g == 'Female') {
+                          return const SeatView(color: Color(0xFFD81B60), textColor: Colors.white, title: 'Taken', sub: 'Female');
+                        }
+                        return const SeatView(color: Color(0xFFBDBDBD), title: 'Taken');
+                      }
+                      if (chosen == n) {
+                        return const SeatView(color: kGreen, textColor: Colors.white, title: 'Your pick', border: kGreen);
+                      }
+                      return const SeatView(color: Colors.white, title: 'Free', border: kGreen);
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  const Legend([
+                    (Colors.white, 'Free'),
+                    (kGreen, 'Your pick'),
+                    (Color(0xFF1E88E5), 'Male'),
+                    (Color(0xFFD81B60), 'Female'),
+                  ]),
+                  const SizedBox(height: 16),
+                  Text(chosen == null ? 'No seat chosen' : 'Seat $chosen selected', textAlign: TextAlign.center),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: chosen == null || busy ? null : reserve,
+                    child: Text(busy ? 'Reserving...' : 'Reserve seat'),
+                  ),
+                ]);
+              },
+            ),
           );
         },
       ),

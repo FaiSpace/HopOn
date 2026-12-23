@@ -17,6 +17,7 @@ class _LoginScreenState extends State<LoginScreen> {
   String mode = 'login'; // login | register | driver
   String gender = '';
   bool busy = false;
+  bool showPass = false;
 
   Future<void> go() async {
     setState(() => busy = true);
@@ -72,7 +73,17 @@ class _LoginScreenState extends State<LoginScreen> {
                     hint: driver ? 'driver1' : 'you@s.unikl.edu.my'),
               ),
               const SizedBox(height: 12),
-              TextField(controller: pass, obscureText: true, decoration: deco('Password (min 6 characters)')),
+              TextField(
+                controller: pass,
+                obscureText: !showPass,
+                decoration: deco('Password (min 6 characters)').copyWith(
+                  suffixIcon: IconButton(
+                    icon: Icon(showPass ? Icons.visibility : Icons.visibility_off),
+                    tooltip: showPass ? 'Hide password' : 'Show password',
+                    onPressed: () => setState(() => showPass = !showPass),
+                  ),
+                ),
+              ),
               const SizedBox(height: 20),
               FilledButton(
                 onPressed: busy ? null : go,
